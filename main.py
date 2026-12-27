@@ -2,6 +2,7 @@ import os
 import asyncio
 import json
 import logging
+import requests
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
@@ -43,6 +44,34 @@ def save_data():
 
 load_data()
 
+# KILL ALL WEBHOOKS - This is critical!
+def kill_webhooks():
+    """Force delete any webhook and clear pending updates"""
+    try:
+        # Delete webhook
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteWebhook?drop_pending_updates=true"
+        response = requests.post(url)
+        logger.info(f"Webhook deletion response: {response.json()}")
+        
+        # Clear pending updates
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates?offset=-1"
+        response = requests.post(url)
+        logger.info(f"Pending updates cleared: {response.json()}")
+        
+        # Verify webhook is gone
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getWebhookInfo"
+        response = requests.get(url)
+        webhook_info = response.json()
+        logger.info(f"Webhook info: {webhook_info}")
+        
+        if webhook_info.get("result", {}).get("url"):
+            logger.error("Webhook STILL exists! Something is wrong.")
+        else:
+            logger.info("✅ Webhook successfully killed!")
+            
+    except Exception as e:
+        logger.error(f"Failed to kill webhook: {e}")
+
 # Command: /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -50,7 +79,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Commands:\n"
         "/setreactions <number> - Set reaction count (1-10)\n"
         "/status - Check bot status\n"
-        "/help - Show this help"
+        "/help - Show this help\n"
+        "/killwebhook - Force kill webhook"
     )
     logger.info(f"Start command from {update.effective_user.id}")
 
@@ -60,9 +90,16 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📚 Available Commands:\n\n"
         "/setreactions <number> - Set how many reactions the bot gives (1-10)\n"
         "/status - Check current settings\n"
+        "/killwebhook - Force kill any webhook\n"
         "/help - Show this help\n\n"
         "The bot will automatically react to all messages in groups with 👍"
     )
+
+# Command: /killwebhook
+async def kill_webhook_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("🔫 Killing webhook...")
+    kill_webhooks()
+    await update.message.reply_text("✅ Webhook killed! Bot will now use polling.")
 
 # Command: /setreactions
 async def set_reactions(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -101,16 +138,24 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except:
         is_admin = False
     
+    # Get webhook info
+    try:
+        webhook_info = await context.bot.get_webhook_info()
+        webhook_url = webhook_info.url or "None"
+    except:
+        webhook_url = "Error checking"
+    
     await update.message.reply_text(
         f"📊 Bot Status:\n\n"
         f"✅ Bot is running\n"
         f"👥 Current chat reactions: {current_count}\n"
         f"👑 Bot is admin: {is_admin}\n"
         f"📝 Chat type: {update.effective_chat.type}\n"
+        f"🌐 Webhook URL: {webhook_url}\n"
         f"⚙️ Use /setreactions <number> to change"
     )
     
-    logger.info(f"Status check from chat {chat_id}: admin={is_admin}, type={update.effective_chat.type}")
+    logger.info(f"Status check from chat {chat_id}: admin={is_admin}, webhook={webhook_url}")
 
 # Function to react to messages
 async def react_to_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -193,12 +238,16 @@ async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f"💥 Update {update} caused error {context.error}")
 
 def main():
+    # KILL WEBHOOKS FIRST!
+    kill_webhooks()
+    
     # Create the Application
     application = Application.builder().token(BOT_TOKEN).build()
     
     # Add command handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("killwebhook", kill_webhook_command))
     application.add_handler(CommandHandler("setreactions", set_reactions))
     application.add_handler(CommandHandler("status", status))
     
@@ -212,7 +261,7 @@ def main():
     logger.info("🚀 Bot started with polling!")
     application.run_polling(
         allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=True,  # This drops any pending updates from the old webhook
+        drop_pending_updates=True,
         poll_interval=1.0
     )
 
