@@ -104,7 +104,7 @@ async def react_to_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     for i in range(count):
         try:
-            # Try the simple way first
+            # CORRECT METHOD for python-telegram-bot v20.7+
             await update.message.set_reaction(
                 reaction=[{"type": "emoji", "emoji": "👍"}]
             )
@@ -113,7 +113,7 @@ async def react_to_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error(f"❌ Failed: {e}")
             
-            # Try alternative
+            # Alternative method
             try:
                 await context.bot.set_message_reaction(
                     chat_id=update.message.chat_id,
