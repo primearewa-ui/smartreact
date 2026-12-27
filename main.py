@@ -5,96 +5,64 @@ import logging
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
-# Logging setup
+# Logging
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    level=logging.DEBUG
+    level=logging.INFO
 )
 logger = logging.getLogger(__name__)
 
-# Get bot token
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 if not BOT_TOKEN:
-    raise ValueError("BOT_TOKEN environment variable not set, you idiot.")
+    raise ValueError("BOT_TOKEN not set!")
 
-# Global reaction count
+# Store reaction counts per chat
 chat_reactions = {}
 
-# File for persistence
-DATA_FILE = "reaction_data.json"
+# Load saved data
+try:
+    with open("reaction_data.json", "r") as f:
+        chat_reactions = json.load(f)
+except:
+    pass
 
-def load_data():
-    global chat_reactions
-    try:
-        with open(DATA_FILE, 'r') as f:
-            chat_reactions = json.load(f)
-        logger.info(f"Loaded data: {chat_reactions}")
-    except:
-        chat_reactions = {}
-        logger.info("No data file found, starting fresh")
-
-def save_data():
-    try:
-        with open(DATA_FILE, 'w') as f:
-            json.dump(chat_reactions, f)
-        logger.info(f"Saved data: {chat_reactions}")
-    except Exception as e:
-        logger.error(f"Failed to save data: {e}")
-
-load_data()
-
-# Command: /start
+# /start command
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🤖 Bot is alive!\n\n"
+        "🤖 Bot is working!\n\n"
         "Commands:\n"
         "/setreactions <number> - Set reaction count (1-10)\n"
-        "/status - Check bot status\n"
-        "/help - Show this help"
-    )
-    logger.info(f"Start command from {update.effective_user.id}")
-
-# Command: /help
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📚 Available Commands:\n\n"
-        "/setreactions <number> - Set how many reactions the bot gives (1-10)\n"
-        "/status - Check current settings\n"
-        "/help - Show this help\n\n"
-        "The bot will automatically react to all messages in groups with 👍"
+        "/status - Check bot status"
     )
 
-# Command: /setreactions
+# /setreactions command
 async def set_reactions(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global chat_reactions
-    
     chat_id = str(update.effective_chat.id)
     
     try:
         count = int(context.args[0])
-        
         if count < 1 or count > 10:
-            await update.message.reply_text("❌ Choose a number between 1 and 10.")
+            await update.message.reply_text("❌ Use a number between 1-10")
             return
         
         chat_reactions[chat_id] = count
-        save_data()
         
-        await update.message.reply_text(f"✅ Reaction count set to {count} for this chat.")
+        # Save
+        with open("reaction_data.json", "w") as f:
+            json.dump(chat_reactions, f)
+        
+        await update.message.reply_text(f"✅ Reactions set to {count}")
         logger.info(f"Chat {chat_id} set reactions to {count}")
         
     except (IndexError, ValueError):
-        await update.message.reply_text(
-            "❌ Usage: /setreactions <number>\n"
-            "Example: /setreactions 5"
-        )
+        await update.message.reply_text("Usage: /setreactions <number>")
 
-# Command: /status
+# /status command
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = str(update.effective_chat.id)
-    current_count = chat_reactions.get(chat_id, 1)
+    count = chat_reactions.get(chat_id, 1)
     
-    # Check if bot is admin
+    # Check admin status
     try:
         bot_member = await context.bot.get_chat_member(chat_id, context.bot.id)
         is_admin = bot_member.status in ["administrator", "creator"]
@@ -102,113 +70,75 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         is_admin = False
     
     await update.message.reply_text(
-        f"📊 Bot Status:\n\n"
-        f"✅ Bot is running\n"
-        f"👥 Current chat reactions: {current_count}\n"
-        f"👑 Bot is admin: {is_admin}\n"
-        f"📝 Chat type: {update.effective_chat.type}\n"
-        f"⚙️ Use /setreactions <number> to change"
+        f"📊 Status:\n"
+        f"Reactions: {count}\n"
+        f"Bot Admin: {is_admin}\n"
+        f"Chat Type: {update.effective_chat.type}"
     )
-    
-    logger.info(f"Status check from chat {chat_id}: admin={is_admin}, type={update.effective_chat.type}")
 
-# Function to react to messages
+# React to messages
 async def react_to_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global chat_reactions
+    # DEBUG - Always log
+    logger.info(f"📩 Message received in {update.effective_chat.type}")
+    logger.info(f"📝 Text: {update.message.text}")
     
-    # Log EVERYTHING
-    logger.info(f"📩 Received update: {update}")
-    logger.info(f"📝 Message: {update.message}")
-    logger.info(f"🆔 Chat ID: {update.effective_chat.id}")
-    logger.info(f"👤 From: {update.effective_user.username if update.effective_user else 'unknown'}")
-    
-    # Check if it's a message
-    if not update.message:
-        logger.info("❌ No message in update, skipping")
+    # Only in groups
+    if update.effective_chat.type not in ["group", "supergroup"]:
+        logger.info("❌ Not a group, skipping")
         return
     
-    # Log message details
-    logger.info(f"📝 Message type: {update.message.chat.type}")
-    logger.info(f"📝 Message text: {update.message.text if update.message.text else 'no text'}")
-    
-    # Only react in groups
-    if update.message.chat.type not in ["group", "supergroup"]:
-        logger.info("❌ Not a group, skipping reaction")
-        return
-    
-    # Don't react to bot commands
+    # Skip commands
     if update.message.text and update.message.text.startswith("/"):
-        logger.info("❌ Command detected, skipping reaction")
+        logger.info("❌ Command, skipping")
         return
     
-    # Don't react to our own messages
+    # Skip bot messages
     if update.message.from_user and update.message.from_user.is_bot:
-        logger.info("❌ Bot message, skipping reaction")
+        logger.info("❌ Bot message, skipping")
         return
     
-    chat_id = str(update.message.chat.id)
+    chat_id = str(update.effective_chat.id)
     count = chat_reactions.get(chat_id, 1)
     
-    logger.info(f"🎯 Attempting to react {count} times in chat {chat_id}")
+    logger.info(f"🎯 Reacting {count} times in {chat_id}")
     
-    try:
-        for i in range(count):
+    for i in range(count):
+        try:
+            # Try the simple way first
+            await update.message.set_reaction(
+                reaction=[{"type": "emoji", "emoji": "👍"}]
+            )
+            logger.info(f"✅ Reacted (attempt {i+1})")
+            
+        except Exception as e:
+            logger.error(f"❌ Failed: {e}")
+            
+            # Try alternative
             try:
-                # Try to react
-                await update.message.set_reaction(
+                await context.bot.set_message_reaction(
+                    chat_id=update.message.chat_id,
+                    message_id=update.message.message_id,
                     reaction=[{"type": "emoji", "emoji": "👍"}]
                 )
-                logger.info(f"✅ Reacted successfully (attempt {i+1}/{count})")
-                
-            except Exception as e:
-                logger.error(f"❌ Reaction failed (attempt {i+1}/{count}): {e}")
-                
-                # Try alternative method
-                try:
-                    await context.bot.set_message_reaction(
-                        chat_id=update.message.chat_id,
-                        message_id=update.message.message_id,
-                        reaction=[{"type": "emoji", "emoji": "👍"}]
-                    )
-                    logger.info(f"✅ Reacted via alternative (attempt {i+1}/{count})")
-                except Exception as e2:
-                    logger.error(f"❌ Alternative failed: {e2}")
-                    break
-            
-            if i < count - 1:
-                await asyncio.sleep(0.5)
-                
-    except Exception as e:
-        logger.error(f"💥 Failed to react: {e}")
-
-# Error handler
-async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    logger.error(f"💥 Update {update} caused error {context.error}")
+                logger.info(f"✅ Reacted via bot (attempt {i+1})")
+            except Exception as e2:
+                logger.error(f"❌ Alternative failed: {e2}")
+                break
+        
+        if i < count - 1:
+            await asyncio.sleep(0.5)
 
 def main():
-    # Create the Application
-    application = Application.builder().token(BOT_TOKEN).build()
+    app = Application.builder().token(BOT_TOKEN).build()
     
-    # Add command handlers
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("setreactions", set_reactions))
-    application.add_handler(CommandHandler("status", status))
+    # Handlers
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("setreactions", set_reactions))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, react_to_message))
     
-    # Add message handler for ALL messages (not just text)
-    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, react_to_message))
-    
-    # Add error handler
-    application.add_error_handler(error_handler)
-    
-    # Start the bot with polling
-    logger.info("🚀 Bot starting with polling...")
-    application.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=True,
-        poll_interval=1.0,
-        timeout=30
-    )
+    logger.info("🚀 Bot starting...")
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
 
 if __name__ == "__main__":
     main()
